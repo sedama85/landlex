@@ -101,7 +101,6 @@ async def plan_question(question: str) -> SearchPlan:
         'systemInstruction': {'parts': [{'text': _SYSTEM}]},
         'contents': [{'role': 'user', 'parts': [{'text': '원래 질문:\n' + question[:600]}]}],
         'generationConfig': {
-            'temperature': 0.1,
             'maxOutputTokens': 700,
             'responseMimeType': 'application/json',
         },
@@ -110,7 +109,16 @@ async def plan_question(question: str) -> SearchPlan:
         async with httpx.AsyncClient(timeout=14.0) as client:
             response = await client.post(url, headers={'x-goog-api-key': key}, json=req)
         if response.status_code != 200:
-            log.warning('Question planner HTTP error: %d', response.status_code)
+            detail = 'not provided'
+            try:
+                err = response.json().get('error', {})
+                if isinstance(err, dict):
+                    raw = str(err.get('message', '')).strip()
+                    detail = re.sub(r'\s+', ' ', raw).replace(key, '[REDACTED]')[:300] or 'not provided'
+            except (ValueError, TypeError, AttributeError):
+                pass
+            log.warning('Question planner HTTP error: %d; model=%s; detail=%s',
+                        response.status_code, model, detail)
             return SearchPlan(status='http_'+str(response.status_code))
         result = response.json()
         text = ''.join(

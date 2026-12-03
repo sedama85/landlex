@@ -246,13 +246,24 @@ async def _generate_gemini_answer(question, sources):
     req = {
         'systemInstruction': {'parts': [{'text': SYSTEM_INSTRUCTIONS}]},
         'contents': [{'role': 'user', 'parts': [{'text': f'질문: {question}\n\n검색자료:\n{_source_context(sources)}'}]}],
-        'generationConfig': {'maxOutputTokens': 2300, 'temperature': 0.2},
+        'generationConfig': {'maxOutputTokens': 2300},
     }
     try:
         async with httpx.AsyncClient(timeout=90) as client:
             response = await client.post(url, headers={'x-goog-api-key': key}, json=req)
         if response.status_code != 200:
-            logger.warning('Gemini API request failed: HTTP %s', response.status_code)
+            # Gemini error bodies contain the actual INVALID_ARGUMENT reason.
+            # Log only the provider error detail, never the API key or prompt.
+            detail = 'not provided'
+            try:
+                err = response.json().get('error', {})
+                if isinstance(err, dict):
+                    raw = str(err.get('message', '')).strip()
+                    detail = re.sub(r'\s+', ' ', raw).replace(key, '[REDACTED]')[:300] or 'not provided'
+            except (ValueError, TypeError, AttributeError):
+                pass
+            logger.warning('Gemini API request failed: HTTP %s; model=%s; detail=%s',
+                           response.status_code, model, detail)
             return _http_ai_error('gemini', response.status_code), 'ai_error'
         payload = response.json()
         outputs = [part.get('text', '')
